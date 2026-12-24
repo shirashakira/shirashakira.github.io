@@ -180,7 +180,7 @@ $(function() {
 
 });
 
-function makeAndPrintTurfLabelPDF() {
+async function makeAndPrintTurfLabelPDF() {
   // const htmlContent = generateHTMLOutputForTurfLabel()
   //
   // const options = {
@@ -192,9 +192,13 @@ function makeAndPrintTurfLabelPDF() {
   //   printJS({printable:pdfUrl, type:'pdf', showModal:true});
   // });
 
-  //to improve DPI and quality
-  const htmlContent = generateHTMLOutputForTurfLabel();
+  const rollNumbers = getRollNumbers();
+  if (rollNumbers.length === 0) {
+    alert('Roll Number End must be the same as or higher than Roll Number Start.');
+    return;
+  }
 
+  //to improve DPI and quality
   // Scale factor (e.g., 2 for double size, which simulates increasing the DPI)
   const scaleFactor = 2;
 
@@ -207,10 +211,21 @@ function makeAndPrintTurfLabelPDF() {
     windowHeight: 595.28 * scaleFactor // A4 height in points
   };
 
-  html2pdf().set(options).from(htmlContent).toPdf().output('blob').then((pdfBlob) => {
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    printJS({ printable: pdfUrl, type: 'pdf', showModal: true });
-  });
+  // Draw each roll on its own canvas and add it to one PDF.
+  // One canvas for all rolls goes over Chrome's 65,535px height limit after 20 rolls and prints blank.
+  let worker = html2pdf().set(options);
+  for (const [index, rollNumber] of rollNumbers.entries()) {
+    if (index > 0) {
+      const pdf = await worker.get('pdf');
+      pdf.addPage();
+    }
+    worker = worker.from(generateHTMLOutputForTurfLabel(rollNumber)).toContainer().toCanvas().toPdf();
+    await worker;
+  }
+
+  const pdfBlob = await worker.output('blob');
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  printJS({ printable: pdfUrl, type: 'pdf', showModal: true });
 }
 
 function leadingZeros(input) {
@@ -219,30 +234,23 @@ function leadingZeros(input) {
   }
 }
 
-function generateHTMLOutputForTurfLabel() {
-  //grab the form data
-  var rollStart = document.querySelector('#rollStart').value;
-  var rollEnd = document.querySelector('#rollEnd').value;
+function getRollNumbers() {
+  // input values are text, so convert them or "20" <= "100" is false
+  const rollStart = Number(document.querySelector('#rollStart').value);
+  const rollEnd = Number(document.querySelector('#rollEnd').value);
 
-  //start the html
-  var mergedHTML = setupHTMLBeginning()
-
-  //add each pages html
+  const rollNumbers = [];
   for (let i = rollStart; i <= rollEnd; i++) {
     if (i > 0) {
-      var buffer = 0;
-      if (rollStart != 1) {
-        buffer = rollStart - 1
-      }
-
-      mergedHTML = mergedHTML + setupTurfLabel(i, buffer)
+      rollNumbers.push(i);
     }
   }
+  return rollNumbers;
+}
 
-  //add ending html
-  mergedHTML = mergedHTML + setupHTMLEnding()
-
-  return mergedHTML;
+//html for one roll (front page and back page)
+function generateHTMLOutputForTurfLabel(rollNumber) {
+  return setupHTMLBeginning() + setupTurfLabel(rollNumber) + setupHTMLEnding();
 }
 
 function setupHTMLBeginning() {
@@ -298,15 +306,16 @@ function setupHTMLEnding() {
   return html;
 }
 
-function setupTurfLabel(rollNumber, buffer) {
+function setupTurfLabel(rollNumber) {
   var name = document.querySelector('#turfName').value;
   var dyeLot = document.querySelector('#dyeLot').value;
   var containerNumber = document.querySelector('#containterNum').value;
   var rollFeet = document.querySelector('#rollFeet').value;
   var soNum = document.querySelector('#soNum').value;
 
-  var frontTop = 20 + (0 + ((1586 + 1.5) * ((rollNumber - buffer) - 1)))
-  var backTop = 20 + (793 + ((1586 + 1.5) * ((rollNumber - buffer) - 1)))
+  // each page is about 793px tall, with 20px of space at the top
+  var frontTop = 20
+  var backTop = 20 + 793
 
   const html = `
       <div id="turfWrapper" style="top:${frontTop}px; margin-left: 20px; position:absolute;">
